@@ -1,0 +1,71 @@
+# Azure Pipelines port of .github/workflows/scorecard.yml
+#
+# OpenSSF Scorecard supply-chain analysis of the repository, weekly and on every push to main.
+#
+# Deliberate differences:
+#   - ossf/scorecard-action (a GitHub Action) -> the pinned scorecard CLI release, checksum-verified,
+#     run against github.com/<repo> with GITHUB_AUTH_TOKEN = GH_TOKEN (variable group, a PAT with repo read).
+#   - publish_results: true (OIDC to the OpenSSF API, public badge) cannot work off GitHub Actions: results
+#     are NOT published; the SARIF is attached as a pipeline artifact (actions/upload-artifact -> PublishPipelineArtifact@1).
+#   - branch_protection_rule trigger: no Azure equivalent (the weekly schedule and push still run it).
+#   - ubuntu-latest -> the truxt-ai-amd64-mdp pool. permissions: dropped.
+#
+# Variable group: truxt-SkillSpector-secrets (GH_TOKEN).
+
+trigger:
+  batch: true
+  branches:
+    include: [main]
+pr: none
+
+schedules:
+  - cron: '40 17 * * 2'
+    displayName: Weekly Scorecard
+    branches:
+      include: [main]
+    always: true
+
+parameters:
+  - name: scorecardVersion
+    type: string
+    default: '5.7.0'
+
+variables:
+  - group: truxt-SkillSpector-secrets
+
+jobs:
+  - job: analysis
+    displayName: Scorecard analysis
+    pool:
+      name: truxt-ai-amd64-mdp
+    steps:
+      - checkout: self
+        persistCredentials: false
+      - bash: |
+          set -euo pipefail
+          v="${SCORECARD_VERSION}"
+          asset="scorecard_${v}_linux_amd64.tar.gz"
+          base="https://github.com/ossf/scorecard/releases/download/v${v}"
+          cd "$(mktemp -d)"
+          curl -fsSL --retry 5 -O "${base}/${asset}"
+          curl -fsSL --retry 5 -O "${base}/scorecard_checksums.txt"
+          grep " ${asset}\$" scorecard_checksums.txt | sha256sum --check --strict
+          tar -xzf "$asset" scorecard
+          sudo install -m 0755 scorecard /usr/local/bin/scorecard
+          scorecard version
+        displayName: Install Scorecard ${{ parameters.scorecardVersion }}
+        env:
+          SCORECARD_VERSION: ${{ parameters.scorecardVersion }}
+      - bash: |
+          set -euo pipefail
+          case "$GITHUB_AUTH_TOKEN" in ''|'$('*|__SET_ME__) echo "##vso[task.logissue type=error]GH_TOKEN is not set in the truxt-SkillSpector-secrets variable group"; exit 1 ;; esac
+          scorecard --repo="github.com/$BUILD_REPOSITORY_NAME" --format=sarif --output="$BUILD_ARTIFACTSTAGINGDIRECTORY/results.sarif"
+        displayName: Run analysis
+        env:
+          GITHUB_AUTH_TOKEN: $(GH_TOKEN)
+      - task: PublishPipelineArtifact@1
+        displayName: Upload SARIF file
+        condition: succeededOrFailed()
+        inputs:
+          targetPath: $(Build.ArtifactStagingDirectory)/results.sarif
+          artifact: SARIF file
