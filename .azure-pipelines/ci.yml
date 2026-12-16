@@ -11,14 +11,26 @@
 #     checks out (HEAD^1 = target branch, HEAD^2 = PR head); runs only on PR builds.
 #   - permissions: dropped.
 
+# Trigger policy (Truxt CI): no per-push builds. PR: comment `/azp run` (or `/azp run <pipeline>`) on the PR.
+# main: push a `ci-*` tag, or the batched 4-hour schedule below (runs only when main changed).
 trigger:
   batch: true
   branches:
-    include: [main]
+    exclude: ['*']
+  tags:
+    include: [ci-*, v*]
 pr:
   autoCancel: true
   branches:
     include: [main]
+
+schedules:
+  - cron: '22 0,4,8,12,16,20 * * *'
+    displayName: 'Batched CI (every 4 hours, only if main changed)'
+    branches:
+      include: [main]
+    always: false
+    batch: true
 
 variables:
   UV_CACHE_DIR: $(Pipeline.Workspace)/.uv-cache

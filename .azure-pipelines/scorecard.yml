@@ -12,10 +12,14 @@
 #
 # Variable group: truxt-SkillSpector-secrets (GH_TOKEN).
 
+# Trigger policy (Truxt CI): no per-push builds. PR: comment `/azp run` (or `/azp run <pipeline>`) on the PR.
+# main: push a `ci-*` tag, or the batched 4-hour schedule below (runs only when main changed).
 trigger:
   batch: true
   branches:
-    include: [main]
+    exclude: ['*']
+  tags:
+    include: [ci-*, v*]
 pr: none
 
 schedules:
@@ -24,6 +28,12 @@ schedules:
     branches:
       include: [main]
     always: true
+  - cron: '30 1,5,9,13,17,21 * * *'
+    displayName: 'Batched CI (every 4 hours, only if main changed)'
+    branches:
+      include: [main]
+    always: false
+    batch: true
 
 parameters:
   - name: scorecardVersion
