@@ -3,7 +3,7 @@
 # Lint and test on Python 3.12 / 3.13 / 3.14, plus a DCO sign-off check on pull requests.
 #
 # Deliberate differences:
-#   - ubuntu-latest -> the truxt-ai-amd64-mdp pool.
+#   - ubuntu-latest -> Microsoft-hosted ubuntu-24.04.
 #   - astral-sh/setup-uv (enable-cache) -> UsePythonVersion@0 + `pip install uv` + Cache@2 on the uv cache
 #     keyed by uv.lock. `uv sync --python <ver>` lets uv fetch an interpreter the agent lacks (3.14).
 #   - concurrency cancel-in-progress -> pr autoCancel + batched pushes.
@@ -39,7 +39,7 @@ jobs:
   - job: lint_and_test
     displayName: Lint & Test
     pool:
-      name: truxt-ai-amd64-mdp
+      vmImage: ubuntu-24.04
     strategy:
       # Windows is excluded: the test suite has known path-separator failures in build_context.
       matrix:
@@ -90,7 +90,7 @@ jobs:
     displayName: DCO Check
     condition: eq(variables['Build.Reason'], 'PullRequest')
     pool:
-      name: truxt-ai-amd64-mdp
+      vmImage: ubuntu-24.04
     steps:
       - checkout: self
         fetchDepth: 0
