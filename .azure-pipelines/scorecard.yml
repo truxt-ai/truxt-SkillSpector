@@ -8,7 +8,7 @@
 #   - publish_results: true (OIDC to the OpenSSF API, public badge) cannot work off GitHub Actions: results
 #     are NOT published; the SARIF is attached as a pipeline artifact (actions/upload-artifact -> PublishPipelineArtifact@1).
 #   - branch_protection_rule trigger: no Azure equivalent (the weekly schedule and push still run it).
-#   - ubuntu-latest -> the truxt-ai-amd64-mdp pool. permissions: dropped.
+#   - ubuntu-latest -> Microsoft-hosted ubuntu-24.04. permissions: dropped.
 #
 # Variable group: truxt-SkillSpector-secrets (GH_TOKEN).
 
@@ -47,7 +47,7 @@ jobs:
   - job: analysis
     displayName: Scorecard analysis
     pool:
-      name: truxt-ai-amd64-mdp
+      vmImage: ubuntu-24.04
     steps:
       - checkout: self
         persistCredentials: false
