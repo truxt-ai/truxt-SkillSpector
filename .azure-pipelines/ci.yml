@@ -1,0 +1,109 @@
+# Azure Pipelines port of .github/workflows/ci.yml
+#
+# Lint and test on Python 3.12 / 3.13 / 3.14, plus a DCO sign-off check on pull requests.
+#
+# Deliberate differences:
+#   - ubuntu-latest -> the truxt-ai-amd64-mdp pool.
+#   - astral-sh/setup-uv (enable-cache) -> UsePythonVersion@0 + `pip install uv` + Cache@2 on the uv cache
+#     keyed by uv.lock. `uv sync --python <ver>` lets uv fetch an interpreter the agent lacks (3.14).
+#   - concurrency cancel-in-progress -> pr autoCancel + batched pushes.
+#   - DCO job: github.event.pull_request.base/head.sha -> the parents of the PR merge commit Azure
+#     checks out (HEAD^1 = target branch, HEAD^2 = PR head); runs only on PR builds.
+#   - permissions: dropped.
+
+trigger:
+  batch: true
+  branches:
+    include: [main]
+pr:
+  autoCancel: true
+  branches:
+    include: [main]
+
+variables:
+  UV_CACHE_DIR: $(Pipeline.Workspace)/.uv-cache
+
+jobs:
+  - job: lint_and_test
+    displayName: Lint & Test
+    pool:
+      name: truxt-ai-amd64-mdp
+    strategy:
+      # Windows is excluded: the test suite has known path-separator failures in build_context.
+      matrix:
+        py312:
+          python_version: '3.12'
+        py313:
+          python_version: '3.13'
+        py314:
+          python_version: '3.14'
+    steps:
+      - checkout: self
+      - task: UsePythonVersion@0
+        displayName: Set up Python for uv
+        inputs:
+          versionSpec: '3.12'
+      - bash: |
+          set -e
+          python -m pip install --disable-pip-version-check uv
+          uv --version
+        displayName: Set up uv
+      - task: Cache@2
+        displayName: Cache uv
+        inputs:
+          key: 'uv | "$(Agent.OS)" | "$(python_version)" | uv.lock'
+          restoreKeys: |
+            uv | "$(Agent.OS)" | "$(python_version)"
+          path: $(UV_CACHE_DIR)
+      - bash: |
+          set -e
+          uv sync --all-extras --python "$PYTHON_VERSION"
+        displayName: Install dependencies
+        env:
+          PYTHON_VERSION: $(python_version)
+      - bash: |
+          set -e
+          uv run ruff check src/ tests/
+        displayName: Lint with ruff
+      - bash: |
+          set -e
+          uv run ruff format --check src/ tests/
+        displayName: Check formatting with ruff
+      - bash: |
+          set -e
+          uv run pytest -m "not integration" --cov=src/skillspector --cov-report=term-missing
+        displayName: Run unit tests with coverage
+
+  - job: dco
+    displayName: DCO Check
+    condition: eq(variables['Build.Reason'], 'PullRequest')
+    pool:
+      name: truxt-ai-amd64-mdp
+    steps:
+      - checkout: self
+        fetchDepth: 0
+      - bash: |
+          set -e
+          # Azure checks out the PR merge commit: parent 1 is the target branch, parent 2 the PR head.
+          git rev-parse -q --verify HEAD^2 >/dev/null || { echo "##vso[task.logissue type=error]HEAD is not a PR merge commit"; exit 1; }
+          BASE=$(git rev-parse HEAD^1)
+          HEAD=$(git rev-parse HEAD^2)
+          # Iterate SHAs directly rather than piping `git log` into `while read`:
+          # `git log` does not print a trailing newline after the final record,
+          # so a read-loop silently skips the last commit - and for a one-commit
+          # PR (the common case) the body never runs at all, letting an unsigned
+          # commit pass. A for-loop over the SHA list checks every commit.
+          status=0
+          for sha in $(git log --format=%H "${BASE}..${HEAD}"); do
+            if ! git log -1 --format="%B" "$sha" | grep -q "^Signed-off-by:"; then
+              echo "  missing Signed-off-by: $sha $(git log -1 --format=%s "$sha")"
+              status=1
+            fi
+          done
+          if [ "$status" -ne 0 ]; then
+            echo ""
+            echo "##vso[task.logissue type=error]Please add a DCO sign-off (git commit -s) to all commits."
+            exit 1
+          fi
+          echo "All commits have DCO sign-off."
+        displayName: Verify DCO sign-off on all commits
